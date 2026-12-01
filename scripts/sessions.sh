@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sessions.sh create <count> [baseID] | delete <count> [baseID] | show | raw <pfcpctl args...>
+# sessions.sh create <count> [baseID] | modify <count> [baseID] | delete <count> [baseID] | show | reset | raw <args>
 #
 # Drives pfcpsim, which plays the SMF and talks only to the proxy.
 #   UE pool: 10.100.17.0/28 (at most 14 sessions)
@@ -21,9 +21,16 @@ associate() {
 
 case ${1:-} in
 create)
+	# Like a PDU session setup: Establishment (downlink FAR = DROP, no gNB
+	# tunnel yet), then the Modification that adds the gNB's F-TEID and
+	# switches the downlink FAR to FORW. Sessions use pfcpsim's default app
+	# filter (ip:any:any:allow:100), so all traffic matches.
 	associate
-	ctl session create --count "${2:-1}" --baseID "${3:-2}" --ue-pool "$UE_POOL" \
-		--gnb-addr "$GNB_IP"   # default app filter ip:any:any:allow:100 allows all traffic
+	ctl session create --count "${2:-1}" --baseID "${3:-2}" --ue-pool "$UE_POOL" --gnb-addr "$GNB_IP"
+	ctl session modify --count "${2:-1}" --baseID "${3:-2}" --ue-pool "$UE_POOL" --gnb-addr "$GNB_IP"
+	;;
+modify)
+	ctl session modify --count "${2:-1}" --baseID "${3:-2}" --ue-pool "$UE_POOL" --gnb-addr "$GNB_IP"
 	;;
 delete)
 	ctl session delete --count "${2:-1}" --baseID "${3:-2}"
@@ -45,7 +52,7 @@ raw)
 	ctl "$@"
 	;;
 *)
-	echo "usage: $0 create <count> [baseID] | delete <count> [baseID] | show | reset | raw <args>" >&2
+	echo "usage: $0 create <count> [baseID] | modify <count> [baseID] | delete <count> [baseID] | show | reset | raw <args>" >&2
 	exit 1
 	;;
 esac
