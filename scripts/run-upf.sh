@@ -40,34 +40,44 @@ stop() {
 }
 
 start_netns() {
-	if docker inspect -f '{{.State.Running}}' "$NS" 2>/dev/null | grep -q true &&
-		[ -e "/var/run/netns/$NS" ] && nsx ip link show "$ACCESS_IF" >/dev/null 2>&1; then
-		log "namespace $NS already set up"
-		return
+	# Create the namespace and move the interfaces in, unless that is done.
+	if ! { docker inspect -f '{{.State.Running}}' "$NS" 2>/dev/null | grep -q true &&
+		[ -e "/var/run/netns/$NS" ] && nsx ip link show "$ACCESS_IF" >/dev/null 2>&1; }; then
+		docker rm -f "$NS" >/dev/null 2>&1 || true
+		rm -f "/var/run/netns/$NS"
+		docker run --name "$NS" -td --restart unless-stopped --hostname "$(hostname -s)" \
+			registry.k8s.io/pause:3.9 >/dev/null
+		mkdir -p /var/run/netns
+		ln -sf "$(docker inspect --format='{{.NetworkSettings.SandboxKey}}' "$NS")" "/var/run/netns/$NS"
+		for i in $IFS_ALL; do
+			ip addr flush dev "$i"
+			ip link set "$i" netns "$NS"
+		done
+		log "namespace $NS created"
 	fi
-	docker rm -f "$NS" >/dev/null 2>&1 || true
-	rm -f "/var/run/netns/$NS"
-	docker run --name "$NS" -td --restart unless-stopped --hostname "$(hostname -s)" \
-		registry.k8s.io/pause:3.9 >/dev/null
-	mkdir -p /var/run/netns
-	ln -sf "$(docker inspect --format='{{.NetworkSettings.SandboxKey}}' "$NS")" "/var/run/netns/$NS"
 
+	# Configure it. Every step is idempotent, so this also repairs a namespace
+	# left half-configured by an earlier failed run.
 	for i in $IFS_ALL; do
-		ip addr flush dev "$i"
-		ip link set "$i" netns "$NS"
 		nsx ip link set "$i" up
 		nsx ip link set "$i" promisc off
 		nsx ip link set dev "$i" xdp off 2>/dev/null || true
 	done
-	nsx ip addr add "$N3_UPF/24" dev "$ACCESS_IF"   # first address = pfcpiface's N3 address
-	nsx ip addr add "$N6_UPF/24" dev "$CORE_IF"
-	nsx ip addr add "$N4_IP/24" dev "$N4_IF"
-	# Next hops, as in docker_setup.sh: gNB side via cp on N3, everything else via cp on N6.
-	nsx ip route add "$GNB_IP/32" via "$N3_CP" dev "$ACCESS_IF"
-	nsx ip route add default via "$N6_CP" dev "$CORE_IF"
+	# The access interface must carry only the N3 address: pfcpiface takes its
+	# first address as the N3 address.
+	nsx ip addr flush dev "$ACCESS_IF"
+	nsx ip addr add "$N3_UPF/24" dev "$ACCESS_IF"
+	nsx ip addr replace "$N6_UPF/24" dev "$CORE_IF"
+	nsx ip addr replace "$N4_IP/24" dev "$N4_IF"
+	# Next hops, as in docker_setup.sh: gNB side via cp on N3, everything else
+	# via cp on N6. "replace", because the pause container's Docker network
+	# already installed a default route in this namespace.
+	nsx ip route replace "$GNB_IP/32" via "$N3_CP" dev "$ACCESS_IF"
+	nsx ip route replace default via "$N6_CP" dev "$CORE_IF"
 	# The kernel also sees GTP-U in af_packet mode; keep it from answering.
-	nsx iptables -I OUTPUT -p icmp --icmp-type port-unreachable -j DROP
-	log "namespace $NS set up"
+	nsx iptables -C OUTPUT -p icmp --icmp-type port-unreachable -j DROP 2>/dev/null ||
+		nsx iptables -I OUTPUT -p icmp --icmp-type port-unreachable -j DROP
+	log "namespace $NS configured"
 }
 
 start() {
