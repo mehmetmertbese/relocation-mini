@@ -89,15 +89,21 @@ def main():
     ap.add_argument("--n3", default="10.30.17.1")
     ap.add_argument("--dn", default="10.107.0.1")
     ap.add_argument("--dn-port", type=int, default=9000)
-    ap.add_argument("--ue-port", type=int, default=81, help="must match the session's SDF filter")
+    ap.add_argument("--ue-port", type=int, default=81, help="UE source port (any port works with the default app filter)")
     a = ap.parse_args()
 
     sessions = json.load(urllib.request.urlopen(a.proxy + "/v1/sessions", timeout=3))
     if not sessions:
         raise SystemExit("the proxy has no sessions; run sessions.sh create 1 first")
     s = sessions[a.session]
-    ul = next(p for p in s["rules"]["pdrs"] if p.get("source") == "access")
-    teid, ue = ul["teid"], ul["ue_ip"]
+    pdrs = s["rules"]["pdrs"]
+    ul = next(p for p in pdrs if p.get("source") == "access")
+    # The uplink PDR may match on the TEID alone (pfcpsim does this); the UE IP
+    # is then only in the downlink PDR.
+    ue = ul.get("ue_ip") or next((p["ue_ip"] for p in pdrs if p.get("ue_ip")), None)
+    teid = ul["teid"]
+    if not ue:
+        raise SystemExit("no UE IP in any PDR of this session")
     dl = [f for f in s["rules"]["fars"] if f.get("destination") == "access"]
     print("session %s on %s: UL TEID %#x -> %s, UE %s, DL TEID %s" % (
         s["proxy_seid"], ",".join(l["upf"] + "/" + l["state"] for l in s["legs"]), teid,

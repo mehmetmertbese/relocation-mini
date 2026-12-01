@@ -5,8 +5,8 @@
 #   UE pool: 10.100.17.0/28 (at most 14 sessions)
 #   gNB:     10.31.0.1
 #   N3:      10.30.17.1 (pfcpsim puts it in the uplink F-TEID)
-# The SDF filter is the one from pfcpsim's README: it matches UE port 81, so
-# probe.py sends from UE port 81.
+# Sessions use pfcpsim's default application filter (ip:any:any:allow:100),
+# so any traffic from the UE matches.
 source /local/repository/scripts/common.sh
 
 ctl() { docker exec pfcpsim pfcpctl -s localhost:12345 "$@"; }
@@ -23,7 +23,7 @@ case ${1:-} in
 create)
 	associate
 	ctl session create --count "${2:-1}" --baseID "${3:-2}" --ue-pool "$UE_POOL" \
-		--gnb-addr "$GNB_IP" --sdf-filter 'permit out ip from 0.0.0.0/0 to assigned 81-81'
+		--gnb-addr "$GNB_IP"   # default app filter ip:any:any:allow:100 allows all traffic
 	;;
 delete)
 	ctl session delete --count "${2:-1}" --baseID "${3:-2}"
@@ -31,7 +31,9 @@ delete)
 show)
 	curl -s "http://$N4_CP:8081/v1/sessions" |
 		jq -r '.[]? | [.proxy_seid, (.legs | map(.upf + ":" + .state) | join(",")),
-			(.rules.pdrs[] | select(.source == "access") | "ul-teid=\(.teid) ue=\(.ue_ip)")] | @tsv'
+			"ul-teid=\([.rules.pdrs[] | select(.source == "access") | .teid][0])",
+			"ue=\([.rules.pdrs[] | select(.ue_ip != null) | .ue_ip][0])",
+			"dl-teid=\([.rules.fars[] | select(.destination == "access") | .ohc_teid][0])"] | @tsv'
 	;;
 reset)
 	# Forget the association, e.g. after the proxy restarted.
