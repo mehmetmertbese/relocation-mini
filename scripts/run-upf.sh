@@ -80,11 +80,30 @@ start() {
 		--net container:"$NS" --cap-add IPC_LOCK --cap-add NET_ADMIN \
 		"$BESS_IMG" -grpc-url=0.0.0.0:10514 >/dev/null
 	log "waiting for bessd"
-	for _ in $(seq 30); do
-		docker exec bess ./bessctl show version >/dev/null 2>&1 && break
+	local ok=""
+	for _ in $(seq 90); do
+		if docker exec bess ./bessctl show version >/dev/null 2>&1; then
+			ok=1
+			break
+		fi
+		if ! docker inspect -f '{{.State.Running}}' bess 2>/dev/null | grep -q true; then
+			log "bess container exited; last log lines:"
+			docker logs --tail 30 bess 2>&1 || true
+			exit 1
+		fi
 		sleep 2
 	done
-	docker exec bess ./bessctl run up4
+	if [ -z "$ok" ]; then
+		log "bessd did not answer within 3 minutes; docker logs bess:"
+		docker logs --tail 30 bess 2>&1 || true
+		exit 1
+	fi
+	for attempt in 1 2 3; do
+		docker exec bess ./bessctl run up4 && break
+		log "bessctl run up4 failed (attempt $attempt)"
+		[ "$attempt" = 3 ] && exit 1
+		sleep 5
+	done
 	log "up4 pipeline loaded"
 
 	docker run --name bess-pfcp -td --restart on-failure \

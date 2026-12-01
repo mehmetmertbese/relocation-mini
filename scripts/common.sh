@@ -40,6 +40,9 @@ iface_by_ip() {
 install_base() {
 	log "installing base packages"
 	export DEBIAN_FRONTEND=noninteractive
+	# At boot, unattended-upgrades often holds the dpkg lock. Make every apt
+	# call (ours and the Docker install script's) wait for it instead of failing.
+	echo 'DPkg::Lock::Timeout "1200";' >/etc/apt/apt.conf.d/99lock-timeout
 	apt-get update -q
 	apt-get install -y -q git make curl jq tcpdump tshark python3-pip python3-scapy ethtool iproute2 || \
 		apt-get install -y -q git make curl jq tcpdump python3-pip python3-scapy ethtool iproute2
